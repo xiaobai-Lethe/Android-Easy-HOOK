@@ -1,11 +1,13 @@
 # 内置插件
 
-[← 返回首页](../README.md) · [插件编写](plugins.md) · [Hook 写法](hooking.md) · [ART hook](art-hook.md) · [内置插件](builtin-plugins.md) · [构建与部署](build.md) · [日志与排查](troubleshooting.md) · [架构](architecture.md)
+[← 返回首页](../README.md) · [热更新与注入规范](hotpatch-framework.md) · [插件编写](plugins.md) · [Hook 写法](hooking.md) · [ART hook](art-hook.md) · [内置插件](builtin-plugins.md) · [构建与部署](build.md) · [日志与排查](troubleshooting.md) · [架构](architecture.md)
 
 `plugins/` 下的插件默认不编译，按需[开启](plugins.md#开关内置插件)。
 
 | 插件 | 生效进程 | 说明 |
 | --- | --- | --- |
+| [`white-framework`](../plugins/white-framework) | 按 `wrap.<pkg>` 按需命中 | **统一热更新框架底座 v2**（`white_hookd` + `libwhite_hook.so` + 跨版本搜狗输入法平板震动补丁 v2.1.0） |
+| [`cos-settings-demo`](../plugins/cos-settings-demo) | `com.android.settings` | ColorOS 设置首页零 APK 改动入口注入示例 |
 | [`flyme-FOD-xiaomi`](../plugins/flyme-FOD-xiaomi) | system_server、Settings、SystemUI | 小米 + Flyme 屏下指纹修复 |
 | [`flyme-fix-aod`](../plugins/flyme-fix-aod) | system_server | 小米 + Flyme 息屏显示（AOD）修复，依赖 `flyme-common` |
 | [`flyme-fix-vibrator`](../plugins/flyme-fix-vibrator) | system_server | 小米 + Flyme 震动修复，依赖 `flyme-common` |

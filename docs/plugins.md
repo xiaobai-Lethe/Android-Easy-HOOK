@@ -1,6 +1,6 @@
 # 插件编写与配置
 
-[← 返回首页](../README.md) · [插件编写](plugins.md) · [Hook 写法](hooking.md) · [ART hook](art-hook.md) · [内置插件](builtin-plugins.md) · [构建与部署](build.md) · [日志与排查](troubleshooting.md) · [架构](architecture.md)
+[← 返回首页](../README.md) · [热更新与注入规范](hotpatch-framework.md) · [插件编写](plugins.md) · [Hook 写法](hooking.md) · [ART hook](art-hook.md) · [内置插件](builtin-plugins.md) · [构建与部署](build.md) · [日志与排查](troubleshooting.md) · [架构](architecture.md)
 
 hook 源码分两处存放，都会被自动收录并加入头文件搜索路径：
 

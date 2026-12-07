@@ -1,6 +1,6 @@
 # 日志与排查
 
-[← 返回首页](../README.md) · [插件编写](plugins.md) · [Hook 写法](hooking.md) · [ART hook](art-hook.md) · [内置插件](builtin-plugins.md) · [构建与部署](build.md) · [日志与排查](troubleshooting.md) · [架构](architecture.md)
+[← 返回首页](../README.md) · [热更新与注入规范](hotpatch-framework.md) · [插件编写](plugins.md) · [Hook 写法](hooking.md) · [ART hook](art-hook.md) · [内置插件](builtin-plugins.md) · [构建与部署](build.md) · [日志与排查](troubleshooting.md) · [架构](architecture.md)
 
 ```bash
 adb logcat -s "EASY-HOOK:*"
@@ -49,9 +49,13 @@ logcat 标签统一为 `EASY-HOOK`，下表中的模块名出现在消息正文�
 
 ## 排查顺序
 
-1. **完全没有日志**：确认构造函数日志 `libeasyhook loaded` 是否出现。
-   - 构造函数只在 zygote 中执行一次，fork 出的应用进程看不到该行属正常
-   - 应用进程无权写 `/data/local/tmp/easy_hook.log`，只能从 logcat 观察
-2. **提示 `no_registration`**：没有任何 hook 声明，或声明被 `#if 0` 关掉了
-3. **一直 pending**：检查模块名拼写，以及 `module-watcher` 是否成功建立监听
-4. **地址对不上**：开启 verbose，用 `offset-locator` 打印的 `load_bias` 与绝对地址和 IDA 核对
+1. **完全没有日志**：
+   - 先确认 `getprop wrap.<目标包名>` 已生效（形如 `LD_PRELOAD=/system_ext/lib64/libwhite_hook.so`），且重启了目标应用。
+   - 检查 `.so` 与目标计划 JSON 的 SELinux 上下文是否为 `u:object_r:system_lib_file:s0`（否则 `untrusted_app` 在 Enforcing 下无法加载）。
+   - 应用进程无权写 `/data/local/tmp/easy_hook.log`，请直接从 `adb logcat -s "EASY-HOOK:*"` 观察。
+   - 若系统启用了日志流控（如 ColorOS `LOG_FLOWCTRL` 每进程限额 300 行），启动后期日志可能被裁剪，可结合 UI 表现、`dumpsys` 或缓存文件验证。
+2. **补丁被跳过（安全模式熔断）**：
+   - 检查 logcat 是否出现 `SAFE MODE: process=... recorded 3 crashes within 30s; skipping hotpatches`，或查看 `/data/user/0/<pkg>/cache/.wh_crash_guard`。等待 30 秒或移除问题补丁后重新拉起即可恢复。
+3. **提示 `no_registration`**：没有任何 hook 声明，或声明被 `#if 0` 关掉了。
+4. **一直 pending**：检查模块名拼写，以及 `module-watcher` 是否成功建立监听。
+5. **地址对不上**：开启 verbose，用 `offset-locator` 打印的 `load_bias` 与绝对地址和 IDA 核对。

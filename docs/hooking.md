@@ -1,6 +1,6 @@
 # Hook 写法
 
-[← 返回首页](../README.md) · [插件编写](plugins.md) · [Hook 写法](hooking.md) · [ART hook](art-hook.md) · [内置插件](builtin-plugins.md) · [构建与部署](build.md) · [日志与排查](troubleshooting.md) · [架构](architecture.md)
+[← 返回首页](../README.md) · [热更新与注入规范](hotpatch-framework.md) · [插件编写](plugins.md) · [Hook 写法](hooking.md) · [ART hook](art-hook.md) · [内置插件](builtin-plugins.md) · [构建与部署](build.md) · [日志与排查](troubleshooting.md) · [架构](architecture.md)
 
 ## 三种定位方式
 
@@ -56,7 +56,7 @@ EASY_HOOK_PATTERN(EncryptBuffer, "libgame.so", "FF 83 00 D1 ?? ?? 00 F9",
 
 ### 只在指定进程生效
 
-注入 zygote 后所有 app 进程都会继承，可以在任意 cpp 中声明进程白名单：
+即使采用更安全的 `wrap.<pkg>` + `LD_PRELOAD` 按进程注入，目标应用拉起的子进程或派生工具进程仍会继承 `LD_PRELOAD`。建议在插件中明确声明进程白名单作为双重保险：
 
 ```cpp
 EASY_HOOK_ONLY_IN("com.example.game")

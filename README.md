@@ -1,48 +1,113 @@
-# Easy Hook
+<div align="center">
 
-**面向新手的 Android 原生 Hook 框架** —— 只写一个 cpp，声明要 hook 什么、hook 成什么，其余全部自动完成。
+# Android Easy Hook
 
-![Android 11+](https://img.shields.io/badge/Android-11%2B-3DDC84?logo=android&logoColor=white)
-![ABI](https://img.shields.io/badge/ABI-arm64--v8a-blue)
-![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C?logo=cplusplus&logoColor=white)
-![CMake](https://img.shields.io/badge/CMake-3.28%2B-064F8C?logo=cmake&logoColor=white)
+**面向 Android 11–16（arm64-v8a）的声明式原生 / ART Hook 与签名热更新框架**
 
-## 这个框架解决什么问题
+无需修改 `app_process64`（零 Zygote 侵入） · 无需重打包目标 APK · 支持热更新补丁包免刷机迭代
 
-写一个 native hook，通常要自己处理符号解析、模块基址换算、hook 安装、原函数保存、
-目标库还没加载时的等待，以及各种失败情况的排查。这些和你真正想做的事无关。
+[![Android 11-16](https://img.shields.io/badge/Android-11%20~%2016-3DDC84?logo=android&logoColor=white)](docs/build.md)
+[![ABI arm64-v8a](https://img.shields.io/badge/ABI-arm64--v8a-2563EB)](docs/build.md)
+[![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C?logo=cplusplus&logoColor=white)](docs/architecture.md)
+[![CMake 3.28+](https://img.shields.io/badge/CMake-3.28%2B-064F8C?logo=cmake&logoColor=white)](docs/build.md)
+[![Injection](https://img.shields.io/badge/注入方式-wrap.%3Cpkg%3E%20%2B%20LD__PRELOAD-10B981)](docs/hotpatch-framework.md)
+[![HotPatch ABI](https://img.shields.io/badge/HotPatch%20ABI-v2-7C3AED)](docs/hotpatch-framework.md)
 
-Easy Hook 把这些全部收进引擎，你只需要在 `user/` 目录写一个 cpp，声明两件事：
+</div>
 
-- **hook 什么**：模块名 + 符号名、模块名 + 偏移，或者一段字节特征码
-- **hook 成什么**：一个函数体，需要时用 `EASY_ORIGINAL(...)` 调回原逻辑
+---
 
-不需要写注册代码、初始化代码，不需要改 CMakeLists，也不需要关心目标库有没有加载。
+## 为什么选择 Easy Hook
 
-## 功能支持情况
+传统 Android ROM / 系统级 Hook 往往面临三大痛点：
+
+1. **改 `app_process64`（Zygote 注入）风险高**：一处崩溃就拖死全系统进程，且极易触发各家系统安全检测与开机异常。
+2. **模板代码繁琐**：手写符号解析、模块基址换算、延迟 `dlopen` 监听、LSPlant 初始化与跨版本查找器耗时耗力。
+3. **每次修一个 App 都要重编重刷 ROM**：目标 App 升级混淆偏移一变，整个系统分区又要重新打包刷机。
+
+**Easy Hook 现在彻底告别强制 Zygote / `app_process` 注入**，提供两层开箱即用的能力：
+
+- **声明式 Hook 引擎（核心层）**：在 `user/` 写一个 `.cpp`，只声明「Hook 什么」和「Hook 成什么」，符号解析、基址换算、特征码匹配、延迟补装、进程过滤全部自动完成。
+- **统一热更新框架（`white-hook-framework` v2）**：基于 Android 原生 `wrap.<pkg>` + `LD_PRELOAD` 实现**按进程精准按需注入**，底座一次性固化进 ROM 后，后续任意 App / 原生库 / 系统工具修复都只需导入 **Ed25519 签名补丁包（ZIP）** 即可生效，支持免 Root 管理与崩溃安全模式熔断。
+
+---
+
+## 架构与安全注入方案
+
+```mermaid
+flowchart LR
+    UI["管理端 App（免 Root）<br/>导入 ID 包 / 补丁包 / 模块开关"]
+    DAEMON["white_hookd 守护进程<br/>127.0.0.1:47921 内核 UID 鉴权"]
+    VERIFY["安全校验层<br/>Ed25519 验签 + SHA-256 完整性"]
+    STAGE["SELinux 只读镜像<br/>/mnt/eh_lib (system_lib_file)"]
+    WRAP["按需精准注入<br/>setprop wrap.&lt;pkg&gt; LD_PRELOAD=libwhite_hook.so"]
+    APP["仅命中目标进程<br/>Dobby + LSPlant + 安全模式熔断"]
+
+    UI -->|Loopback IPC| DAEMON
+    DAEMON --> VERIFY
+    VERIFY --> STAGE
+    VERIFY --> WRAP
+    WRAP -->|原厂 app_process64 零改动| APP
+    STAGE -.->|读取目标计划与 DEX/SO| APP
+```
+
+### 注入规范升级对比
+
+| 对比维度 | 旧方案：`app_process64` 改 `DT_NEEDED`（已废弃） | 新规范：`wrap.<pkg>` + `LD_PRELOAD`（默认推荐） |
+| --- | --- | --- |
+| 原厂 `app_process64` | 需 `patchelf` 修改 ELF 依赖 | **100% 保持原厂二进制零改动** |
+| 影响范围 | 污染 Zygote 及系统内所有 App 进程 | **仅命中明确配置的目标进程**，其余进程零介入 |
+| 崩溃隔离 | 严重时影响全系统甚至无法开机 | 单进程隔离 + **30 秒 / 3 次崩溃自动安全模式熔断** |
+| 目标 App 升级 | 需改 APK 或重编重刷系统分区 | **零 APK 改动**，补丁内置跨版本 DEX 锚点 / 特征码自适配 |
+| SELinux Enforcing | 易与 Zygote 域权限冲突 | 通过 `/mnt/eh_lib`（`system_lib_file`）安全分发，全程 Enforcing 稳定运行 |
+| 功能迭代方式 | 重编 `.so` 并重刷 ROM 分区 | 直接导入签名 ZIP 补丁包热更新，重启目标 App 即生效 |
+
+> 详细安全规范与补丁包协议见 [统一热更新框架与安全注入规范](docs/hotpatch-framework.md)。
+
+---
+
+## 功能支持一览
+
+### 1. 核心 Hook 引擎
 
 | 能力 | 状态 | 说明 |
 | --- | :---: | --- |
-| 按符号名 hook 原生函数 | ✅ | 支持导出符号与 `.symtab` 中的内部符号 |
-| 按模块 + 偏移 hook | ✅ | 自动换算加载基址，可直接填 IDA 里读到的偏移 |
-| 按字节特征码 hook | ✅ | 支持通配符，命中多处会拒绝安装 |
-| 目标库未加载时自动补装 | ✅ | 监听模块加载，加载后立即补装 |
-| 运行期动态 hook 任意地址 | ✅ | `easy::HookFunction`，用于地址只能在运行期取得的目标 |
-| 按进程过滤 | ✅ | `EASY_HOOK_ONLY_IN`，支持 `包名:子进程` 前缀匹配 |
-| ART（Java 方法）hook | ✅ | 接入 LSPlant，见 [ART hook](docs/art-hook.md) |
-| 从 `.gnu_debugdata` 解析 libart 符号 | ✅ | 内置 XZ 解压，无需额外依赖 |
-| 与 LSPosed 共存 | ✅ | LSPlant 静态内嵌且不导出符号，桩类名独立 |
-| 卸载已安装的 hook | ✅ | 原生用 `easy::UnhookFunction`，ART 用 `ArtHook::UnhookMethod` |
-| JNI 原生方法 hook | 🚧 | 替换 `JNINativeMethod.fnPtr`，尚未完成 |
-| 导入表 / PLT 替换 | ❌ | 暂未实现 |
-| arm64-v8a 以外的 ABI | ❌ | 未测试 |
+| 按符号名 Hook 原生函数 | ✅ | 同时支持导出符号与 `.symtab` 未导出内部符号 |
+| 按模块 + 偏移 Hook | ✅ | 自动用 `load_bias` 换算，直接填 IDA 虚拟地址并做段边界校验 |
+| 按字节特征码 Hook | ✅ | 支持 `??` 通配符，限定可执行段扫描，命中多处自动拒绝防误杀 |
+| 目标库延迟加载自动补装 | ✅ | 监听 `android_dlopen_ext`，模块加载瞬间自动补装挂起项 |
+| 运行期动态 Hook 任意地址 | ✅ | `easy::HookFunction` / `easy::UnhookFunction` |
+| 按进程白名单过滤 | ✅ | `EASY_HOOK_ONLY_IN`，支持 `包名:子进程` 前缀匹配 |
+| ART（Java 方法 / 构造函数）Hook | ✅ | 静态内嵌 LSPlant（不导出符号），支持普通方法、静态方法与构造函数 |
+| `.gnu_debugdata` 符号解析 | ✅ | 内置 XZ 解压，无需外部库即可解析裁剪后的 `libart.so` 符号 |
+| 与 LSPosed 共存 | ✅ | `-Wl,--exclude-libs,ALL` 隐藏内部符号，桩类命名隔离 |
+| JNI `RegisterNatives` 替换 | 🚧 | 规划中 |
+| arm64-v8a 以外的 ABI | ❌ | 当前专注 64 位 ARM 设备 |
+
+### 2. 统一热更新框架底座（`white-hook-framework` v2）
+
+| 能力 | 状态 | 说明 |
+| --- | :---: | --- |
+| 零 Zygote 精准注入 | ✅ | 由 `white_hookd` 动态下发 `wrap.<pkg>`，彻底告别修改 `app_process64` |
+| Ed25519 签名热更新补丁包 | ✅ | 支持 Java DEX 补丁、Native `.so` 补丁、多进程 App 与独立 `native_helper` |
+| 内置跨版本 DEX 锚点查找器 | ✅ | `WhiteHookBridge` v2 内置按字符串/调用关系定位混淆类与方法，抗 App 更新 |
+| Native 补丁 ABI v2 | ✅ | 向补丁 `.so` 暴露 `find_symbol` / `find_module_base` / `find_pattern` / 延迟 Hook |
+| 纯原生二进制快速通道 | ✅ | 对无 JVM/ART 的系统二进制跳过 ART 等待，直接校验并加载 Native 补丁 |
+| 崩溃安全模式熔断 | ✅ | 30 秒内连续崩溃 3 次自动跳过热更新补丁，防止坏补丁导致应用闪退死循环 |
+| 免 Root 本地鉴权管理 | ✅ | `127.0.0.1:47921` 校验 `/proc/net/tcp` 对端 UID，仅放行指定管理端免 Root 导入与开关 |
+
+---
 
 ## 快速开始
 
-**1. 写一个 hook。** 在仓库根目录新建 `user/`（git 不跟踪空目录，首次需要自己建），放入任意名字的 cpp：
+### 方式一：编写极简声明式 Native Hook
+
+1. 在仓库根目录新建 `user/` 目录，放入任意 `.cpp` 文件（无需改动 `CMakeLists.txt`）：
 
 ```cpp
 #include "easy_hook/easy_hook.hpp"
+
+EASY_HOOK_ONLY_IN("com.example.target");
 
 EASY_HOOK_SYMBOL(MyAtoi, "libc.so", "atoi", int, const char* text) {
     EASY_LOG("atoi(%s)", text != nullptr ? text : "<null>");
@@ -50,40 +115,58 @@ EASY_HOOK_SYMBOL(MyAtoi, "libc.so", "atoi", int, const char* text) {
 }
 ```
 
-宏的参数顺序固定为 `(名字, 目标定位..., 返回类型, 参数列表...)`。
-第一个参数只用于日志和状态查询，随便起，不重复即可。
-
-**2. 构建。**
+2. 一键构建（Windows + WSL + Android NDK r29）：
 
 ```powershell
 .\scripts\build-android.ps1
 ```
 
-**3. 加载。** 产物是 `build-android-ninja/libeasyhook.so`，把它加载进目标进程即可生效。
-ROM 预置、Zygisk 模块、手动 `dlopen` 都可以，框架不绑定任何一种加载方式。
+3. 安全部署（无需修改 `app_process64`）：将剥离后的产物放到 `/system_ext/lib64/`，通过 `setprop wrap.<目标包名> LD_PRELOAD=/system_ext/lib64/libeasyhook.so` 精准加载到目标进程。
 
-更多写法见 [Hook 写法](docs/hooking.md)，构建细节见 [构建与部署](docs/build.md)。
+### 方式二：构建统一热更新框架底座（`white-hook-framework` v2）
 
-## 文档
+```bash
+cmake -G Ninja -S . -B build-white-framework \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_TOOLCHAIN_FILE=/opt/android-ndk-r29/build/cmake/android.toolchain.cmake \
+  -DANDROID_ABI=arm64-v8a \
+  -DANDROID_PLATFORM=android-30 \
+  -DANDROID_STL=c++_static \
+  -DEASY_HOOK_BUILD_WHITE_FRAMEWORK=ON
 
-| 文档 | 内容 |
+cmake --build build-white-framework --target white_hookd white_hook --parallel
+```
+
+产物为 `white_hookd`（统一守护进程）与 `libwhite_hook.so`（统一运行时，仅依赖系统 `libc/libdl/liblog/libm/libz`，零第三方 `DT_NEEDED` 泄漏）。后续制作并签名热更新补丁包只需运行：
+
+```bash
+python3 tools/pack_white_patch.py --patch-dir <补丁目录> --key <私钥.pem> --out <输出.zip>
+```
+
+---
+
+## 文档导航
+
+| 文档 | 内容说明 |
 | --- | --- |
-| [插件编写与配置](docs/plugins.md) | `user/` 与 `plugins/` 的区别、组织代码、开关内置插件 |
-| [Hook 写法](docs/hooking.md) | 符号 / 偏移 / 特征码三种定位、进程过滤、状态查询、安装时机 |
-| [ART（Java 方法）hook](docs/art-hook.md) | 基于 LSPlant 的 Java 方法 hook 与注意事项 |
-| [内置插件](docs/builtin-plugins.md) | Flyme 屏下指纹 / AOD / 震动修复等现成插件 |
-| [构建与部署](docs/build.md) | 环境要求、构建命令、预置进 ROM 的步骤 |
-| [日志与排查](docs/troubleshooting.md) | 日志开关、安装状态含义、排查顺序 |
-| [架构](docs/architecture.md) | 目录结构与设计要点 |
+| [统一热更新框架与安全注入规范](docs/hotpatch-framework.md) | 零 Zygote 注入规范、`white_hookd`、补丁包协议、ABI v2 与安全模式熔断 |
+| [构建与部署](docs/build.md) | 构建环境、核心库与统一底座编译命令、ROM 安全部署规范与自检清单 |
+| [Hook 写法](docs/hooking.md) | 符号 / 偏移 / 特征码三种定位、进程过滤、状态查询与延迟加载时机 |
+| [ART（Java 方法）hook](docs/art-hook.md) | 基于 LSPlant 的 Java 方法/构造函数 Hook、桥接器与共存注意事项 |
+| [插件编写与配置](docs/plugins.md) | `user/` 与 `plugins/` 的区别、代码组织与内置插件开关 |
+| [内置插件](docs/builtin-plugins.md) | 统一热更新框架、跨版本搜狗平板震动补丁、Flyme FOD / AOD / 震动修复等 |
+| [日志与排查](docs/troubleshooting.md) | 日志标签、安装状态含义、安全模式排查与调试顺序 |
+| [项目架构](docs/architecture.md) | 仓库目录结构与核心工程设计要点 |
+
+---
 
 ## 开源依赖
 
-原生指令改写交给 Dobby，ART 方法改写交给 LSPlant；本框架负责把它们统一到一套声明式接口之下，
-并补齐符号解析、延迟安装、进程过滤与排查手段。
+原生指令改写基于 Dobby，ART 方法改写基于 LSPlant；本框架将两者收束于统一的声明式引擎与热更新运行时之下，补齐符号解析、延迟加载监听、按进程安全注入、签名校验与崩溃熔断机制。
 
 | 项目 | 用途 | 许可证 |
 | --- | --- | --- |
 | [Dobby](https://github.com/jmpews/Dobby) | 原生函数 inline hook 与符号解析 | Apache-2.0 |
-| [LSPlant](https://github.com/LSPosed/LSPlant) | ART（Java 方法）hook 引擎 | LGPL-3.0 |
-| [DexBuilder](https://github.com/LSPosed/DexBuilder) | LSPlant 生成桩类所需 | LGPL-3.0 |
-| [parallel-hashmap](https://github.com/greg7mdp/parallel-hashmap) | DexBuilder 的哈希容器依赖 | Apache-2.0 |
+| [LSPlant](https://github.com/LSPosed/LSPlant) | ART（Java 方法与构造函数）hook 引擎 | LGPL-3.0 |
+| [DexBuilder](https://github.com/LSPosed/DexBuilder) | LSPlant 运行期生成桩类 | LGPL-3.0 |
+| [parallel-hashmap](https://github.com/greg7mdp/parallel-hashmap) | DexBuilder 哈希容器依赖 | Apache-2.0 |
