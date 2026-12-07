@@ -23,14 +23,6 @@ constexpr std::string_view kLogTag = "art-hook";
 
 /**
  * 2026年08月28日00时58分
- * libart.so 的符号表。必须具备静态存储期：LSPlant 保存的符号解析回调直接引用它，
- * 其生命周期要覆盖整个进程，任何在初始化之后发生的符号查询都依赖它仍然有效。
- * 2026 BY white
- */
-ElfSymbolTable g_libart_symbols;
-
-/**
- * 2026年08月28日00时58分
  * 初始化串行化锁与状态位。Init 可能被多个进程初始化路径触发，必须保证只成功执行一次。
  * 2026 BY white
  */
@@ -78,18 +70,20 @@ ArtHookInitStatus ArtHook::Init(JNIEnv* env) noexcept {
         return ArtHookInitStatus::kAlreadyInitialized;
     }
 
-    if (!g_libart_symbols.loaded()) {
-        if (!g_libart_symbols.Load("libart.so")) {
-            core::Log::Print(core::LogLevel::kError, kLogTag,
-                             "failed to load libart.so symbol table");
-            return ArtHookInitStatus::kLibartSymbolsUnavailable;
-        }
-        core::Log::Print(core::LogLevel::kInfo, kLogTag,
-                         "libart.so symbols loaded: dynsym=%zu debug=%zu total=%zu",
-                         g_libart_symbols.dynamic_symbol_count(),
-                         g_libart_symbols.debug_symbol_count(),
-                         g_libart_symbols.total_symbol_count());
+    // LSPlant 仅在 lsplant::Init() 内部同步调用 art_symbol_resolver/prefix_resolver。
+    // 使用局部作用域在初始化完成后立刻释放约 27,000+ 条 libart.so 解压符号表，
+    // 为每个被 Hook 的进程节省数 MB 常驻内存。
+    ElfSymbolTable libart_symbols;
+    if (!libart_symbols.Load("libart.so")) {
+        core::Log::Print(core::LogLevel::kError, kLogTag,
+                         "failed to load libart.so symbol table");
+        return ArtHookInitStatus::kLibartSymbolsUnavailable;
     }
+    core::Log::Print(core::LogLevel::kInfo, kLogTag,
+                     "libart.so symbols loaded: dynsym=%zu debug=%zu total=%zu",
+                     libart_symbols.dynamic_symbol_count(),
+                     libart_symbols.debug_symbol_count(),
+                     libart_symbols.total_symbol_count());
 
     lsplant::InitInfo info{};
     info.inline_hooker = [](void* target, void* hooker) -> void* {
@@ -100,11 +94,11 @@ ArtHookInitStatus ArtHook::Init(JNIEnv* env) noexcept {
         return nullptr;
     };
     info.inline_unhooker = [](void* func) -> bool { return easy::UnhookFunction(func); };
-    info.art_symbol_resolver = [](std::string_view name) -> void* {
-        return g_libart_symbols.Find(name);
+    info.art_symbol_resolver = [&libart_symbols](std::string_view name) -> void* {
+        return libart_symbols.Find(name);
     };
-    info.art_symbol_prefix_resolver = [](std::string_view prefix) -> void* {
-        return g_libart_symbols.FindByPrefix(prefix);
+    info.art_symbol_prefix_resolver = [&libart_symbols](std::string_view prefix) -> void* {
+        return libart_symbols.FindByPrefix(prefix);
     };
     info.generated_class_name = kGeneratedClassName;
     info.generated_source_name = kGeneratedSourceName;

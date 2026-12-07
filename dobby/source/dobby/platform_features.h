@@ -42,11 +42,10 @@
 #define abs(a) ((a) < 0 ? -(a) : (a))
 #endif
 #else
+#endif
+
 #ifdef __cplusplus
-#include <type_traits>
-#include <vector>
-#include <map>
 #include "TINYSTL/vector.h"
 #include "TINYSTL/unordered_map.h"
-#endif
+#include "TINYSTL/tinystl.h"
 #endif

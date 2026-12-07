@@ -6,7 +6,7 @@
 
 #include "dobby/dobby_internal.h"
 
-#include "source/Backend/UserMode/Thread/PlatformThread.h"
+#include "Backend/UserMode/Thread/PlatformThread.h"
 
 // StackFrame base in CallStack
 typedef struct _StackFrame {
@@ -18,7 +18,7 @@ typedef struct _StackFrame {
 
 // (thead) CallStack base in thread
 typedef struct _CallStack {
-  std::vector<StackFrame *> stackframes;
+  stl::vector<StackFrame *> stackframes;
 } CallStack;
 
 // ThreadSupport base on vm_core, support mutipl platforms.

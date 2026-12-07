@@ -122,8 +122,8 @@ if(ANDROID)
     set(DOBBY_DEBUG OFF CACHE BOOL "" FORCE)
     set(Plugin.SymbolResolver ON CACHE BOOL "" FORCE)
     set(Plugin.ImportTableReplace OFF CACHE BOOL "" FORCE)
-    set(BUILD_EXAMPLE OFF CACHE BOOL "" FORCE)
-    set(BUILD_TEST OFF CACHE BOOL "" FORCE)
+    set(DOBBY_BUILD_EXAMPLE OFF CACHE BOOL "" FORCE)
+    set(DOBBY_BUILD_TEST OFF CACHE BOOL "" FORCE)
     add_subdirectory(dobby EXCLUDE_FROM_ALL)
 
     #[[
@@ -211,4 +211,6 @@ if(ANDROID)
     target_include_directories(easyhook_symprobe PRIVATE include)
     target_link_libraries(easyhook_symprobe PRIVATE easy_hook_strict_options log dl)
     set_target_properties(easyhook_symprobe PROPERTIES CXX_SCAN_FOR_MODULES OFF)
+
+    include(plugins/white-framework/white_framework.cmake OPTIONAL)
 endif()

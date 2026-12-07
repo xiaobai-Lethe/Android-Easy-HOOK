@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "type": "hotpatch",
+  "id": "sogou_tablet_vibrate",
+  "name": "搜狗输入法平板震动解锁",
+  "version": "2.1.0",
+  "description": "跨版本自适配：解除平板全屏与悬浮键盘震动限制，更新搜狗输入法后依然自动生效",
+  "min_framework_version": 1,
+  "targets": [
+    {
+      "kind": "app",
+      "package": "com.sohu.inputmethod.sogouoem",
+      "dex": "dex/patch.dex",
+      "dex_entry": "org.whitehook.patch.SogouTabletVibratePatch"
+    }
+  ],
+  "features": [
+    {
+      "key": "unlock_vibrate_ui",
+      "title": "解锁按键震动开关与强度调节",
+      "summary": "在全屏/悬浮键盘与设置页恢复震动功能与调节控件（跨版本自适应）",
+      "default_enabled": true
+    },
+    {
+      "key": "unlock_linear_motor",
+      "title": "启用线性马达多级振感",
+      "summary": "自动适配平板 X 轴线性马达（关闭则使用标准系统马达震动）",
+      "default_enabled": true
+    },
+    {
+      "key": "auto_enable_vibrate",
+      "title": "启动时自动开启按键震动",
+      "summary": "输入法启动后自动打开按键震动开关，便于直接体验",
+      "default_enabled": false
+    }
+  ]
+}

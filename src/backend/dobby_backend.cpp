@@ -21,8 +21,8 @@ bool DobbyBackend::Hook(std::uintptr_t target, void* replacement,
      */
     void* original = nullptr;
     const int status = DobbyHook(reinterpret_cast<void*>(target),
-                                 reinterpret_cast<dobby_dummy_func_t>(replacement),
-                                 reinterpret_cast<dobby_dummy_func_t*>(&original));
+                                 replacement,
+                                 &original);
     if (status != 0 || original == nullptr) {
         return false;
     }

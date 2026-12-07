@@ -81,8 +81,8 @@ bool ModuleLoadWatcher::Install() noexcept {
 
     void* original = nullptr;
     const int status = DobbyHook(target,
-                                 reinterpret_cast<dobby_dummy_func_t>(DlopenExtReplacement),
-                                 reinterpret_cast<dobby_dummy_func_t*>(&original));
+                                 reinterpret_cast<void*>(DlopenExtReplacement),
+                                 &original);
     if (status != 0 || original == nullptr) {
         core::Log::Print(core::LogLevel::kWarning, kLogTag, "failed to hook %s",
                          kDlopenExtSymbol);

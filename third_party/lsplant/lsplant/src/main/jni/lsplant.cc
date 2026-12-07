@@ -2,11 +2,11 @@ module;
 
 #include "lsplant.hpp"
 
-#include <android/api-level.h>
 #include <fcntl.h>
 #include <jni.h>
 #include <linux/ashmem.h>
 #include <sys/mman.h>
+#include <sys/system_properties.h>
 #include <sys/utsname.h>
 #include <syscall.h>
 #include <unistd.h>
@@ -274,6 +274,7 @@ inline void UpdateTrampoline(uint8_t offset) {
 }
 
 bool InitNative(JNIEnv *env, const HookHandler &handler) {
+    // Complete JNI work, including local-reference cleanup, before installing any hooks.
     if (!ArtMethod::Init(env, handler)) {
         LOGE("Failed to init art method");
         return false;
@@ -281,10 +282,6 @@ bool InitNative(JNIEnv *env, const HookHandler &handler) {
     UpdateTrampoline(ArtMethod::GetEntryPointOffset());
     if (!Thread::Init(handler)) {
         LOGE("Failed to init thread");
-        return false;
-    }
-    if (!Class::Init(handler)) {
-        LOGE("Failed to init mirror class");
         return false;
     }
     if (!Runtime::Init(handler)) {
@@ -303,6 +300,29 @@ bool InitNative(JNIEnv *env, const HookHandler &handler) {
         LOGE("Failed to init scoped gc critical section");
         return false;
     }
+    if (!DexFile::Init(env, handler)) {
+        LOGE("Failed to init dex file");
+        return false;
+    }
+    const bool java_debuggable = IsJavaDebuggable(env);
+
+    // Acquire ART's GC/suspension guards before a hook can block a runnable thread.
+    // No JNI calls are allowed while these guards are held.
+    ScopedGCCriticalSection section(Thread::Current(), art::gc::kGcCauseDebugger,
+                                    art::gc::kCollectorTypeDebugger);
+    ScopedSuspendAll suspend("LSPlant Init", false);
+    // Release waiting callbacks before resuming threads or allowing GC, on every exit path.
+    HookHandler::InitScope scope;
+
+    ArtMethod::InitHooks(handler);
+    if (!Class::Init(handler)) {
+        LOGE("Failed to init mirror class");
+        return false;
+    }
+    if (!ClassLinker::InitHooks(handler)) {
+        LOGE("Failed to hook class linker");
+        return false;
+    }
     if (!JitCodeCache::Init(handler)) {
         LOGE("Failed to init jit code cache");
         return false;
@@ -311,26 +331,29 @@ bool InitNative(JNIEnv *env, const HookHandler &handler) {
         LOGE("Failed to init jit");
         return false;
     }
-    if (!DexFile::Init(env, handler)) {
-        LOGE("Failed to init dex file");
-        return false;
-    }
-    if (!Instrumentation::Init(env, handler)) {
+    if (!Instrumentation::Init(java_debuggable, handler)) {
         LOGE("Failed to init instrumentation");
         return false;
     }
-    if (!JniIdManager::Init(env, handler)) {
+    if (!JniIdManager::Init(java_debuggable, handler)) {
         LOGE("Failed to init jni id manager");
         return false;
     }
 
     // This should always be the last one
-    if (IsJavaDebuggable(env)) {
+    if (java_debuggable) {
         // Make the runtime non-debuggable as a workaround
         // when ShouldUseInterpreterEntrypoint inlined
         Runtime::Current()->SetJavaDebuggable(Runtime::RuntimeDebugState::kNonJavaDebuggable);
     }
     return true;
+}
+
+std::string GetUniqueName(const std::string &existing_name, const std::string_view &name) {
+    if (existing_name == name) [[unlikely]] {
+        return existing_name + "_";
+    }
+    return std::string{name};
 }
 
 std::tuple<jclass, jfieldID, jmethodID, jmethodID> BuildDex(JNIEnv *env, jobject class_loader,
@@ -368,9 +391,8 @@ std::tuple<jclass, jfieldID, jmethodID, jmethodID> BuildDex(JNIEnv *env, jobject
                              .access_flags(dex::kAccStatic)
                              .Encode();
 
-    auto hook_builder{cbuilder.CreateMethod(
-        generated_method_name == "{target}"sv ? method_name.data() : generated_method_name,
-        Prototype{return_type, parameter_types})};
+    auto hook_method_name = generated_method_name == "{target}" ? std::string{method_name} : generated_method_name;
+    auto hook_builder{cbuilder.CreateMethod(hook_method_name, Prototype{return_type, parameter_types})};
     // allocate tmp first because of wide
     auto tmp{hook_builder.AllocRegister()};
     hook_builder.BuildConst(tmp, static_cast<int>(parameter_types.size()));
@@ -406,7 +428,7 @@ std::tuple<jclass, jfieldID, jmethodID, jmethodID> BuildDex(JNIEnv *env, jobject
     }
     auto *hook_method = hook_builder.Encode();
 
-    auto backup_builder{cbuilder.CreateMethod("backup", Prototype{return_type, parameter_types})};
+    auto backup_builder{cbuilder.CreateMethod(GetUniqueName(hook_method_name, "backup"), Prototype{return_type, parameter_types})};
     if (return_type == TypeDescriptor::Void) {
         backup_builder.BuildReturn();
     } else if (return_type.is_wide()) {
@@ -500,7 +522,11 @@ const auto kPageMask = static_cast<uintptr_t>(kPageSize - 1);
 SharedHashSet<void *> mmap_regions;
 SharedHashSet<void *> dual_regions;
 
-auto [ashmem_device_path, use_memfd] = [] {
+auto [ashmem_device_path, use_memfd] = [] -> std::pair<std::string, bool> {
+    if (std::array<char, PROP_VALUE_MAX> prop_value;
+        __system_property_get("ro.config.knox", prop_value.data()) > 0) {
+        return {};
+    }
     if (utsname un{}; GetAndroidApiLevel() >= kSdkQ && uname(&un) == 0) [[likely]] {
         static constexpr uintptr_t kRequiredMajor = 3;
         static constexpr uintptr_t kRequiredMinor = 17;
@@ -511,7 +537,7 @@ auto [ashmem_device_path, use_memfd] = [] {
 
         if (major > kRequiredMajor || (major == kRequiredMajor && minor > kRequiredMinor))
             [[likely]] {
-            return std::pair{std::string{}, true};
+            return {{}, true};
         }
     }
     if (auto fd = open("/proc/sys/kernel/random/boot_id", O_RDONLY | O_CLOEXEC, 0); fd >= 0)
@@ -522,11 +548,11 @@ auto [ashmem_device_path, use_memfd] = [] {
         if (size == boot_id.size()) {
             auto path = "/dev/ashmem"s + std::string{boot_id.data(), boot_id.size()};
             if (access(path.c_str(), F_OK) == 0) [[likely]] {
-                return std::pair{path, false};
+                return {path, {}};
             }
         }
     }
-    return std::pair{"/dev/ashmem"s, false};
+    return {"/dev/ashmem", {}};
 }();
 
 std::pair<void *, void *> CreateDualMapping(int fd) {
@@ -543,7 +569,7 @@ std::pair<void *, void *> CreateDualMapping(int fd) {
     auto *writable_memory = mmap(reserved + kPageSize, kPageSize, PROT_READ | PROT_WRITE,
                                  MAP_SHARED | MAP_FIXED, fd, 0);
     if (executable_memory == MAP_FAILED || writable_memory == MAP_FAILED) [[unlikely]] {
-        PLOGE("mmap dual mapping");
+        LOGD("Failed to mmap dual mapping: %m");
         munmap(reserved, reserved_size);
         return {};
     }
@@ -916,14 +942,16 @@ using ::lsplant::IsHooked;
         LOGE("Unable to unhook a method that is not hooked");
         return false;
     }
-    // FIXME: not atomic, but should be fine
-    hooked_methods_.erase(backup);
-    proxied_backup_methods_.erase(backup);
     hooked_classes_.erase_if(target->GetDeclaringClass()->GetClassDef(), [&target](auto &it) {
         it.second.erase(target);
         return it.second.empty();
     });
+    // Encode before the backup is unregistered: with opaque JNI ids (java-debuggable runtime)
+    // this call goes through JniIdManager::EncodeGenericId, which relies on IsBackup().
     auto *backup_method = env->FromReflectedMethod(reflected_backup);
+    // FIXME: not atomic, but should be fine
+    hooked_methods_.erase(backup);
+    proxied_backup_methods_.erase(backup);
     env->DeleteGlobalRef(reflected_backup);
     if (DoUnHook(target, backup)) {
         std::apply(
