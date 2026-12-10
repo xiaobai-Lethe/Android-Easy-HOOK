@@ -6,12 +6,15 @@
 
 无需修改 `app_process64`（零 Zygote 侵入） · 无需重打包目标 APK · 支持热更新补丁包免刷机迭代
 
+[English](README.en.md) | **简体中文**
+
 [![Android 11-16](https://img.shields.io/badge/Android-11%20~%2016-3DDC84?logo=android&logoColor=white)](docs/build.md)
 [![ABI arm64-v8a](https://img.shields.io/badge/ABI-arm64--v8a-2563EB)](docs/build.md)
 [![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C?logo=cplusplus&logoColor=white)](docs/architecture.md)
 [![CMake 3.28+](https://img.shields.io/badge/CMake-3.28%2B-064F8C?logo=cmake&logoColor=white)](docs/build.md)
 [![Injection](https://img.shields.io/badge/注入方式-wrap.%3Cpkg%3E%20%2B%20LD__PRELOAD-10B981)](docs/hotpatch-framework.md)
 [![HotPatch ABI](https://img.shields.io/badge/HotPatch%20ABI-v2-7C3AED)](docs/hotpatch-framework.md)
+[![License: LGPL-3.0](https://img.shields.io/badge/License-LGPL--3.0-blue.svg)](LICENSE)
 
 </div>
 
